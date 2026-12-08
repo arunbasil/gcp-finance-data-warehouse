@@ -1,0 +1,36 @@
+# Python / uv
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Environment & Local Secrets (NEVER commit credentials!)
+.env
+*.json
+!dbt_warehouse/target/*.json
+service-account*.json
+credentials*.json
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+crash.log
+override.tf
+override.tf.json
+
+# dbt
+dbt_warehouse/target/
+dbt_warehouse/dbt_packages/
+dbt_warehouse/logs/
+dbt_warehouse/profiles.yml
+
+# Local data extracts & OS files
+data_cache/
+*.parquet
+*.csv
+!dbt_warehouse/seeds/*.csv
+.DS_Store

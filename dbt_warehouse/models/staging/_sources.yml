@@ -1,0 +1,38 @@
+version: 2
+
+sources:
+  - name: raw_ecommerce
+    description: "Untouched Bronze e-commerce tables loaded from GCS raw Parquet files."
+    database: "{{ env_var('GCP_PROJECT_ID', 'gcp-finance-dw-prod') }}"
+    schema: raw
+    config:
+      loaded_at_field: _ingested_at
+      freshness:
+        warn_after: {count: 36, period: hour}
+        error_after: {count: 72, period: hour}
+    tables:
+      - name: raw_orders
+        description: "Order header records landed from GCS raw/ecommerce/raw_orders."
+      - name: raw_order_items
+        description: "Order line items including sale_price and return/cancel timestamps."
+      - name: raw_users
+        description: "Customer master records (contains raw PII; restricted to raw dataset)."
+      - name: raw_products
+        description: "Product catalog with unit cost, retail_price, category, and department."
+      - name: raw_distribution_centers
+        description: "Fulfillment distribution centers with geographic coordinates."
+
+  - name: raw_finance
+    description: "Untouched Bronze financial feeds loaded from GCS raw CSV files."
+    database: "{{ env_var('GCP_PROJECT_ID', 'gcp-finance-dw-prod') }}"
+    schema: raw
+    config:
+      loaded_at_field: _ingested_at
+      freshness:
+        warn_after: {count: 36, period: hour}
+        error_after: {count: 72, period: hour}
+    tables:
+      - name: raw_finance_budgets
+        description: "Monthly department & category revenue, COGS, and margin budget targets."
+      - name: raw_fx_rates
+        description: "Monthly FX exchange rates for multi-currency USD normalization."

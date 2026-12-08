@@ -1,0 +1,29 @@
+# Copy to profiles.yml (git-ignored) for local runs.
+# In GitHub Actions CI/CD, oauth picks up Workload Identity Federation automatically (zero JSON keys!).
+gcp_finance_dw:
+  target: "{{ env_var('DBT_TARGET', 'prod') }}"
+  outputs:
+    prod:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID', 'gcp-finance-dw-prod') }}"
+      dataset: staging
+      location: us-central1
+      threads: 4
+      timeout_seconds: 300
+      # Cost Safety Guardrail: Abort any single query scanning > 1 GB
+      maximum_bytes_billed: 1000000000
+      priority: interactive
+
+    dev:
+      type: bigquery
+      method: oauth
+      project: "{{ env_var('GCP_PROJECT_ID', 'gcp-finance-dw-prod') }}"
+      dataset: dev_dbt
+      location: us-central1
+      threads: 4
+      timeout_seconds: 300
+      maximum_bytes_billed: 1000000000
+      priority: interactive
+      # For Normal Non-Admin User local dev via short-lived impersonation:
+      # impersonate_service_account: "sa-dbt-dev@gcp-finance-dw-prod.iam.gserviceaccount.com"

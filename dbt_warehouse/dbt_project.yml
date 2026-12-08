@@ -1,0 +1,42 @@
+name: 'gcp_finance_dw'
+version: '1.0.0'
+config-version: 2
+
+profile: 'gcp_finance_dw'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+models:
+  gcp_finance_dw:
+    staging:
+      +schema: staging
+      +materialized: view
+      +tags: ["staging", "silver"]
+    intermediate:
+      +schema: staging
+      +materialized: ephemeral
+      +tags: ["intermediate", "silver"]
+    conformed:
+      +schema: conformed
+      +materialized: table
+      +tags: ["conformed", "gold"]
+      dimensions:
+        +tags: ["dimension", "star_schema"]
+      facts:
+        +tags: ["fact", "star_schema"]
+      marts:
+        +tags: ["mart", "bi_serving"]
+
+snapshots:
+  gcp_finance_dw:
+    +target_schema: snapshots
+    +tags: ["snapshot", "scd_type_2"]

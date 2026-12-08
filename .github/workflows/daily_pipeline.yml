@@ -1,0 +1,147 @@
+name: Daily Enterprise ELT & BI Pipeline
+
+on:
+  schedule:
+    # Runs daily at 06:00 UTC (11:00 PM PT / 2:00 AM ET)
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+# Keyless OIDC (id-token: write) + GitHub Pages deployment
+permissions:
+  contents: read
+  id-token: write
+  pages: write
+
+concurrency:
+  group: daily-elt-pipeline
+  cancel-in-progress: false
+
+env:
+  GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'gcp-finance-dw-prod' }}
+  GCP_REGION: ${{ vars.GCP_REGION || 'us-central1' }}
+  GCS_RAW_BUCKET: ${{ vars.GCS_RAW_BUCKET || 'gcp-finance-dw-prod-raw-lake' }}
+  WIF_PROVIDER: ${{ vars.WIF_PROVIDER }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # JOB 1: Extract -> Gate 1 Quality Check -> GCS Raw -> BigQuery `raw`
+  # Runs STRICTLY under `sa-data-ingestion` (cannot touch staging/conformed!)
+  # ---------------------------------------------------------------------------
+  ingest-raw:
+    name: "1. Ingest to GCS & BQ raw (sa-data-ingestion)"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Install Python 3.12 dependencies
+        run: uv sync --python 3.12
+
+      - name: Authenticate via Keyless WIF as sa-data-ingestion
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-data-ingestion@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+      - name: Run Gate 1 Circuit Breaker & ELT Ingestion
+        run: |
+          uv run python -m ingestion.extract_and_load \
+            --project-id "${GCP_PROJECT_ID}" \
+            --bucket-name "${GCS_RAW_BUCKET}" \
+            --region "${GCP_REGION}"
+
+  # ---------------------------------------------------------------------------
+  # JOB 2: dbt Snapshot (SCD Type 2) + Star Schema Build + Gate 2 Quality Tests
+  # Runs STRICTLY under `sa-dbt-transformer` (read-only on raw!)
+  # ---------------------------------------------------------------------------
+  transform-dbt:
+    name: "2. dbt Star Schema & Quality Gates (sa-dbt-transformer)"
+    needs: ingest-raw
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Install Python 3.12 dependencies
+        run: uv sync --python 3.12
+
+      - name: Authenticate via Keyless WIF as sa-dbt-transformer
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-dbt-transformer@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+
+      - name: Configure dbt profile
+        run: cp dbt_warehouse/profiles.yml.example dbt_warehouse/profiles.yml
+
+      - name: Run dbt deps, source freshness, snapshots & full build + tests
+        env:
+          DBT_TARGET: prod
+        run: |
+          uv run dbt deps --project-dir dbt_warehouse --profiles-dir dbt_warehouse
+          uv run dbt source freshness --project-dir dbt_warehouse --profiles-dir dbt_warehouse
+          uv run dbt snapshot --project-dir dbt_warehouse --profiles-dir dbt_warehouse
+          uv run dbt build --project-dir dbt_warehouse --profiles-dir dbt_warehouse
+
+      - name: Generate Static Interactive dbt Docs (Lineage DAG)
+        env:
+          DBT_TARGET: prod
+        run: |
+          uv run dbt docs generate --static --project-dir dbt_warehouse --profiles-dir dbt_warehouse
+          mkdir -p _site
+          cp dbt_warehouse/target/static_index.html _site/index.html
+
+      - name: Upload dbt Docs artifact for GitHub Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # ---------------------------------------------------------------------------
+  # JOB 3: Publish Conformed BI Marts -> Google Sheets (Tableau Public Bridge)
+  # Runs STRICTLY under `sa-bi-publisher` (read-only on conformed ONLY!)
+  # ---------------------------------------------------------------------------
+  publish-bi-marts:
+    name: "3. Sync Conformed Marts to Sheets (sa-bi-publisher)"
+    needs: transform-dbt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Install Python 3.12 dependencies
+        run: uv sync --python 3.12
+
+      - name: Authenticate via Keyless WIF as sa-bi-publisher
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: sa-bi-publisher@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+          access_token_scopes: >-
+            https://www.googleapis.com/auth/bigquery.readonly,
+            https://www.googleapis.com/auth/spreadsheets,
+            https://www.googleapis.com/auth/drive
+
+      - name: Export Conformed BI Marts to Google Sheets
+        env:
+          TABLEAU_GOOGLE_SHEET_ID: ${{ vars.TABLEAU_GOOGLE_SHEET_ID }}
+        run: |
+          if [ -z "${TABLEAU_GOOGLE_SHEET_ID}" ]; then
+            echo "TABLEAU_GOOGLE_SHEET_ID repo variable not set yet — skipping Google Sheets sync."
+            exit 0
+          fi
+          uv run python -m bi_sync.export_to_sheets \
+            --project-id "${GCP_PROJECT_ID}" \
+            --region "${GCP_REGION}" \
+            --sheet-id "${TABLEAU_GOOGLE_SHEET_ID}"
+
+  # ---------------------------------------------------------------------------
+  # JOB 4: Deploy Live dbt Docs & Lineage Graph to GitHub Pages ($0 Forever)
+  # ---------------------------------------------------------------------------
+  deploy-dbt-docs:
+    name: "4. Deploy dbt Docs to GitHub Pages"
+    needs: transform-dbt
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

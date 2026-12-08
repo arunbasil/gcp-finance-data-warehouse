@@ -1,0 +1,93 @@
+version: 2
+
+models:
+  - name: stg_orders
+    description: "Cleaned and deduplicated order header records."
+    columns:
+      - name: order_id
+        data_tests: [unique, not_null]
+      - name: user_id
+        data_tests: [not_null]
+      - name: order_status
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Complete', 'Shipped', 'Processing', 'Cancelled', 'Returned']
+
+  - name: stg_order_items
+    description: "Cleaned order line items with typed sale_price_usd."
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          arguments:
+            min_value: 1000
+    columns:
+      - name: order_item_id
+        data_tests: [unique, not_null]
+      - name: order_id
+        data_tests: [not_null]
+      - name: sale_price_usd
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                max_value: 5000
+
+  - name: stg_users
+    description: "Cleaned customer records with SHA-256 hashed PII, masked name, and macro geography."
+    columns:
+      - name: user_id
+        data_tests: [unique, not_null]
+      - name: email_hash
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_value_lengths_to_equal:
+              arguments:
+                value: 64
+      - name: macro_region
+        data_tests: [not_null]
+
+  - name: stg_products
+    description: "Cleaned product catalog with unit cost and retail price."
+    columns:
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: unit_cost_usd
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                max_value: 5000
+
+  - name: stg_distribution_centers
+    description: "Cleaned fulfillment distribution centers."
+    columns:
+      - name: distribution_center_id
+        data_tests: [unique, not_null]
+
+  - name: stg_finance_budgets
+    description: "Monthly department and category revenue & COGS budget targets."
+    columns:
+      - name: budget_id
+        data_tests: [unique, not_null]
+      - name: budget_net_revenue_usd
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+
+  - name: stg_fx_rates
+    description: "Monthly FX exchange rates normalized to USD."
+    columns:
+      - name: fx_key
+        data_tests: [unique, not_null]
+      - name: usd_rate
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                strictly: true

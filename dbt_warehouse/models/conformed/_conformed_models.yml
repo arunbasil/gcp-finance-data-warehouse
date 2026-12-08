@@ -1,0 +1,189 @@
+version: 2
+
+models:
+  # ----------------------------- DIMENSIONS ----------------------------------
+  - name: dim_date
+    description: "Conformed enterprise calendar & fiscal date dimension (2022–2027)."
+    columns:
+      - name: date_key
+        data_tests: [unique, not_null]
+      - name: full_date
+        data_tests: [unique, not_null]
+
+  - name: dim_customers
+    description: "Enterprise Customer 360 Dimension with SHA-256 hashed PII, geography hierarchy, acquisition attribution, RFM/LTV, lifecycle stage, and return-risk flags."
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          arguments:
+            min_value: 1000
+    columns:
+      - name: customer_key
+        data_tests: [unique, not_null]
+      - name: user_id
+        data_tests: [unique, not_null]
+      - name: email_hash
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_value_lengths_to_equal:
+              arguments:
+                value: 64
+      - name: customer_lifecycle_stage
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Never Purchased', 'New (0-30d)', 'Active Repeat', 'At Risk (91-180d)', 'Churned (>180d)']
+      - name: customer_value_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['Platinum / VIP', 'Gold', 'Silver', 'Bronze', 'Prospect']
+      - name: rfm_score
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+                max_value: 15
+      - name: lifetime_net_revenue_usd
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+
+  - name: dim_products
+    description: "Conformed Product Dimension backed by SCD Type 2 snapshot (snp_products) with standard margin tiers."
+    columns:
+      - name: product_key
+        data_tests: [unique, not_null]
+      - name: product_id
+        data_tests: [unique, not_null]
+      - name: margin_tier
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: ['High Margin (>=55%)', 'Medium Margin (45-55%)', 'Low Margin (<45%)']
+
+  - name: dim_distribution_centers
+    description: "Conformed Distribution Center fulfillment dimension."
+    columns:
+      - name: dc_key
+        data_tests: [unique, not_null]
+
+  - name: dim_channels
+    description: "Conformed Marketing Acquisition Channel dimension."
+    columns:
+      - name: channel_key
+        data_tests: [unique, not_null]
+
+  # ------------------------------- FACTS -------------------------------------
+  - name: fct_order_items
+    description: "Incremental line-item sales & margin fact table (partitioned by order_date, clustered by department, category, customer_key)."
+    columns:
+      - name: order_item_key
+        data_tests: [unique, not_null]
+      - name: date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+      - name: customer_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_key
+      - name: product_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_products')
+                field: product_key
+      - name: dc_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_distribution_centers')
+                field: dc_key
+      - name: channel_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_channels')
+                field: channel_key
+      - name: net_revenue_usd
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 0
+
+  - name: fct_orders
+    description: "Incremental order-level fact table with customer order sequence numbers for cohort & repeat-buyer analytics."
+    columns:
+      - name: order_key
+        data_tests: [unique, not_null]
+      - name: customer_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_customers')
+                field: customer_key
+      - name: customer_order_seq_num
+        data_tests:
+          - not_null
+          - dbt_expectations.expect_column_values_to_be_between:
+              arguments:
+                min_value: 1
+
+  - name: fct_finance_pnl_daily
+    description: "Incremental daily P&L fact table (Gross Revenue, Refunds, Net Revenue, COGS, Gross Margin, Budget & Variance)."
+    columns:
+      - name: pnl_key
+        data_tests: [unique, not_null]
+      - name: date_key
+        data_tests:
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('dim_date')
+                field: date_key
+
+  # ---------------------------- BI SERVING MARTS -----------------------------
+  - name: mart_exec_pnl_monthly
+    description: "Executive View 1: Monthly Finance P&L and Actual vs. Budget Variance by Department and Category."
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          arguments:
+            min_value: 100
+
+  - name: mart_customer_cohorts
+    description: "Executive View 2A: Monthly acquisition cohort retention matrix (Months 0–12)."
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          arguments:
+            min_value: 20
+
+  - name: mart_customer_segments
+    description: "Executive View 2B: Customer 360 LTV, Value Tier, Lifecycle, Geography & Acquisition summary (Zero PII)."
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          arguments:
+            min_value: 50
+
+  - name: mart_product_margins_returns
+    description: "Executive View 3: Category, Brand & Distribution Center Margin and Return/Refund Leakage."
+    data_tests:
+      - dbt_expectations.expect_table_row_count_to_be_between:
+          arguments:
+            min_value: 50

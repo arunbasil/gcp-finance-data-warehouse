@@ -1,0 +1,62 @@
+name: PR Continuous Integration
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  terraform-validate:
+    name: Terraform Format & Validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - name: Terraform Format Check
+        run: terraform -chdir=infra/terraform fmt -check -recursive
+      - name: Terraform Init & Validate
+        run: |
+          terraform -chdir=infra/terraform init -backend=false
+          terraform -chdir=infra/terraform validate
+
+  python-quality-tests:
+    name: Python Lint & Gate 1 Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Install Python 3.12 dependencies
+        run: uv sync --python 3.12
+      - name: Ruff Lint
+        run: uv run ruff check ingestion bi_sync tests
+      - name: Run Gate 1 Quality Contract Unit Tests
+        run: uv run pytest -v tests/
+
+  dbt-parse-and-lint:
+    name: dbt Parse & SQLFluff Lint (Sandboxed sa-dbt-dev)
+    runs-on: ubuntu-latest
+    env:
+      GCP_PROJECT_ID: ${{ vars.GCP_PROJECT_ID || 'gcp-finance-dw-prod' }}
+      DBT_TARGET: dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v4
+      - name: Install dependencies
+        run: uv sync --python 3.12
+      - name: Authenticate to GCP via Keyless WIF (sa-dbt-dev)
+        if: ${{ vars.WIF_PROVIDER != '' }}
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: sa-dbt-dev@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com
+      - name: Configure dbt profiles.yml for CI
+        run: cp dbt_warehouse/profiles.yml.example dbt_warehouse/profiles.yml
+      - name: dbt deps & parse
+        run: |
+          uv run dbt deps --project-dir dbt_warehouse --profiles-dir dbt_warehouse
+          uv run dbt parse --project-dir dbt_warehouse --profiles-dir dbt_warehouse --target dev

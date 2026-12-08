@@ -1,0 +1,12 @@
+# Copy to terraform.tfvars (git-ignored) and fill in your values before running `terraform plan`
+project_id        = "gcp-finance-dw-prod"
+region            = "us-central1"
+environment       = "prod"
+github_repository = "your-github-username/gcp-finance-data-warehouse"
+
+# Option 1 (Recommended): Day-to-day Normal Non-Admin human Gmail
+normal_user_email = "your-normal-user@gmail.com"
+
+# Leave empty during the very first bootstrap apply; afterward set to:
+# "sa-terraform-infra@<project_id>.iam.gserviceaccount.com"
+terraform_impersonate_sa = ""
