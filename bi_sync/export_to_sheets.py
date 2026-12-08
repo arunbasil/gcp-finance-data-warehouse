@@ -9,8 +9,10 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import google.auth
 import gspread
@@ -45,19 +47,29 @@ MART_EXPORTS: list[tuple[str, str, str]] = [
 ]
 
 
+def _to_sheet_scalar(val: Any) -> str | int | float | bool:
+    """Convert any pandas / BigQuery / db-dtypes scalar into a JSON-serializable Sheets cell."""
+    if val is None or pd.isna(val):
+        return ""
+    if isinstance(val, (datetime, pd.Timestamp)):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, date):
+        return val.isoformat()
+    if isinstance(val, Decimal):
+        return float(val)
+    if hasattr(val, "item"):
+        # numpy scalar (np.int64, np.float64, np.bool_)
+        val = val.item()
+    if isinstance(val, (bool, int, float, str)):
+        return val
+    return str(val)
+
+
 def _serialize_df_for_sheets(df: pd.DataFrame) -> list[list]:
-    """Convert a DataFrame (including dates & Decimals) into Google Sheets API-safe values."""
-    clean_df = df.copy()
-    for col in clean_df.columns:
-        if pd.api.types.is_datetime64_any_dtype(clean_df[col]):
-            clean_df[col] = clean_df[col].dt.strftime("%Y-%m-%d")
-        else:
-            clean_df[col] = clean_df[col].map(
-                lambda v: ""
-                if pd.isna(v)
-                else (float(v) if hasattr(v, "as_tuple") else (v.isoformat() if hasattr(v, "isoformat") else v))
-            )
-    return [clean_df.columns.tolist()] + clean_df.values.tolist()
+    """Convert a DataFrame (including dbdate, date & Decimals) into JSON-safe Sheets values."""
+    header = [str(col) for col in df.columns]
+    rows = [[_to_sheet_scalar(val) for val in row] for row in df.itertuples(index=False, name=None)]
+    return [header, *rows]
 
 
 def upsert_worksheet(spreadsheet: gspread.Spreadsheet, title: str, values: list[list]) -> None:
