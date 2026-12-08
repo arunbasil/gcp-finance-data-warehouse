@@ -114,7 +114,7 @@ jobs:
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
           service_account: sa-bi-publisher@${{ env.GCP_PROJECT_ID }}.iam.gserviceaccount.com
           access_token_scopes: >-
-            https://www.googleapis.com/auth/bigquery.readonly,
+            https://www.googleapis.com/auth/bigquery,
             https://www.googleapis.com/auth/spreadsheets,
             https://www.googleapis.com/auth/drive
 

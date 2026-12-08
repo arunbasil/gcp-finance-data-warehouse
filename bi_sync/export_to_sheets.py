@@ -75,7 +75,7 @@ def upsert_worksheet(spreadsheet: gspread.Spreadsheet, title: str, values: list[
 
 def export_marts_to_sheets(project_id: str, region: str, sheet_id: str) -> None:
     scopes = [
-        "https://www.googleapis.com/auth/bigquery.readonly",
+        "https://www.googleapis.com/auth/bigquery",
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive",
     ]
